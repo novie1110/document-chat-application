@@ -3,7 +3,6 @@
 import { useChat } from "@ai-sdk/react";
 import { DefaultChatTransport } from "ai";
 import { AlertCircle, FileText, LoaderCircle } from "lucide-react";
-import { useRouter } from "next/navigation";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Composer } from "@/components/composer";
 import {
@@ -25,7 +24,6 @@ export function ChatView({
   initialMessages: ChatUIMessage[];
   initialDocuments: DocumentRecord[];
 }) {
-  const router = useRouter();
   const { setLiveChat } = useActiveChat();
   const filePickerRef = useRef<HTMLInputElement>(null);
   const scrollerRef = useRef<HTMLDivElement>(null);
@@ -56,10 +54,7 @@ export function ChatView({
       transport,
       onFinish: () => {
         const id = chatIdRef.current;
-        router.refresh();
-        if (id && !chatId) {
-          router.replace(`/c/${id}`);
-        }
+        if (id) revealChatUrl(id);
       },
     });
 
@@ -106,7 +101,7 @@ export function ChatView({
 
     chatIdRef.current = data.chat.id;
     setLiveChat({ id: data.chat.id, title: "New conversation" });
-    router.refresh();
+    revealChatUrl(data.chat.id);
     return data.chat.id;
   }
 
@@ -158,7 +153,6 @@ export function ChatView({
         }
         setDocuments((current) => [data.document!, ...current]);
         setFile(null);
-        router.refresh();
         await ask(
           text ||
             `I've uploaded ${data.document.filename}. Confirm it is indexed and give a brief overview.`,
@@ -302,6 +296,12 @@ export function ChatView({
       />
     </div>
   );
+}
+
+function revealChatUrl(id: string) {
+  const path = `/c/${id}`;
+  if (window.location.pathname === path) return;
+  window.history.replaceState(window.history.state, "", path);
 }
 
 function ErrorBanner({
