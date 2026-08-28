@@ -1,3 +1,5 @@
+import { GOOGLE_CHAT_MODEL } from "@/lib/constants";
+
 export function formatClientError(error: unknown, fallback: string) {
   const unwrapped = extractNestedError(collectErrorText(error));
   const mapped = publicErrorMessage(unwrapped || error, fallback);
@@ -6,6 +8,7 @@ export function formatClientError(error: unknown, fallback: string) {
 
 export function publicErrorMessage(error: unknown, fallback: string) {
   const combined = collectErrorText(error).toLowerCase();
+  const quota = parseGeminiQuota(error);
 
   if (
     combined.includes("location is not supported") ||
@@ -49,13 +52,12 @@ export function publicErrorMessage(error: unknown, fallback: string) {
     return "This Gemini model is not available on the current key. Retry after the server reloads.";
   }
 
-  if (
-    combined.includes("rate_limit") ||
-    combined.includes("request too large") ||
-    combined.includes("tokens per minute") ||
-    combined.includes("tpm")
-  ) {
-    return "The chat service hit a token limit. Wait about a minute and retry with a shorter question.";
+  if (quota) {
+    return geminiQuotaClientMessage(quota);
+  }
+
+  if (combined.includes("request too large")) {
+    return "Google Gemini rejected the request as too large. Try a shorter question. This is Google's limit, not an app bug.";
   }
 
   if (
@@ -72,6 +74,75 @@ export function publicErrorMessage(error: unknown, fallback: string) {
   }
 
   return fallback;
+}
+
+/** One line for Vercel / server logs so quota is not mistaken for an app crash. */
+export function formatGoogleLog(error: unknown): string {
+  const quota = parseGeminiQuota(error);
+  if (quota) {
+    return [
+      "[gemini] Google API quota exceeded — not an application error.",
+      quota.model ? `googleModel=${quota.model}` : null,
+      `configuredModel=${GOOGLE_CHAT_MODEL}`,
+      quota.limit ? `limit=${quota.limit}` : null,
+      quota.metric ? `metric=${quota.metric}` : null,
+      quota.retrySeconds != null ? `retryIn=${quota.retrySeconds}s` : null,
+    ]
+      .filter(Boolean)
+      .join(" ");
+  }
+
+  return `[gemini] ${publicErrorMessage(error, "Google Gemini request failed.")}`;
+}
+
+type GeminiQuotaDetails = {
+  metric: string | null;
+  limit: string | null;
+  model: string | null;
+  retrySeconds: number | null;
+};
+
+function parseGeminiQuota(error: unknown): GeminiQuotaDetails | null {
+  const text = collectErrorText(error);
+  const lower = text.toLowerCase();
+  const isQuota =
+    lower.includes("quota") ||
+    lower.includes("rate_limit") ||
+    lower.includes("resource_exhausted") ||
+    lower.includes("free_tier") ||
+    lower.includes("tokens per minute") ||
+    /\btpm\b/.test(lower);
+
+  if (!isQuota) return null;
+
+  const retryRaw = text.match(/retry in\s*([\d.]+)\s*s/i)?.[1];
+  const retrySeconds = retryRaw
+    ? Math.max(1, Math.round(Number(retryRaw)))
+    : null;
+
+  return {
+    metric: text.match(/metric:\s*([a-z0-9._/]+)/i)?.[1] ?? null,
+    limit: text.match(/limit:\s*(\d+)/i)?.[1] ?? null,
+    model: text.match(/model:\s*([a-z0-9._-]+)/i)?.[1] ?? null,
+    retrySeconds: Number.isFinite(retrySeconds) ? retrySeconds : null,
+  };
+}
+
+function geminiQuotaClientMessage(details: GeminiQuotaDetails): string {
+  const wait =
+    details.retrySeconds != null
+      ? `Wait about ${details.retrySeconds} seconds`
+      : "Wait about a minute";
+  const facts = [
+    details.model ? `model ${details.model}` : null,
+    details.limit ? `limit ${details.limit}` : null,
+    details.metric?.includes("free_tier") ? "free tier" : null,
+  ]
+    .filter(Boolean)
+    .join(", ");
+  const factBit = facts ? ` (${facts})` : "";
+
+  return `Google Gemini refused this request: quota exceeded${factBit}. This is Google's API limit, not a bug in the app. ${wait}, then Retry. Or replace the Google AI Studio API key with one from a different project.`;
 }
 
 export function unwrapErrorText(error: unknown) {

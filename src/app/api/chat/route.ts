@@ -21,7 +21,7 @@ import {
   upsertMessage,
 } from "@/lib/db/queries";
 import { titleFromQuestion } from "@/lib/files";
-import { publicErrorMessage } from "@/lib/public-error";
+import { formatGoogleLog, publicErrorMessage } from "@/lib/public-error";
 import { embedQuery } from "@/lib/rag/embed";
 import type { ChatUIMessage } from "@/lib/types";
 
@@ -92,7 +92,8 @@ export async function POST(request: Request) {
       stopWhen: isStepCount(4),
       temperature: 0.2,
       onError: ({ error }) => {
-        console.error("[google]", error);
+        console.error(formatGoogleLog(error));
+        console.error(error);
       },
     });
 
